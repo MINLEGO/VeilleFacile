@@ -19,6 +19,21 @@ Exemple : `MCP_DISABLED_TOOLS=update_source,delete_source,add_source` ne laisse 
 Attention : une valeur vide prend le défaut `update_source,delete_source`. Pour tout activer, mettre une valeur qui ne
 correspond à aucun outil, par exemple `MCP_DISABLED_TOOLS=none`.
 
+## Traduction du Résumé
+
+`POST /api/sources/{id}/translation` traduit le Résumé en français et conserve la Traduction ; si elle existe déjà,
+elle est renvoyée sans appel au modèle. Les modèles sont ceux de `SUMMARY_MODEL`. Erreurs : `422` (rien à traduire),
+`409` (Résumé modifié pendant la traduction), `502` (réponse invalide), `503` (quota épuisé).
+
+Seul `GET /api/sources/{id}` expose le champ `translation` (pas la liste ni les outils MCP).
+`PATCH /api/sources/{id}` accepte `translation` pour la corriger ; une valeur vide l'efface. Changer le texte du
+Résumé efface la Traduction, corrections comprises. `READ_API_KEY` peut la lire, pas la générer ni la modifier.
+
+Avec `AUTO_TRANSLATE=true` (désactivé par défaut), la traduction se lance en arrière-plan après un ajout ou une
+Capture (si la Traduction manque) et après un changement de Résumé, y compris via MCP. Un échec est seulement écrit
+dans les logs, et un redémarrage pendant la génération la perd : utiliser alors le bouton « Traduire ». Les Sources
+déjà enregistrées ne sont pas traduites en masse. Chaque traduction consomme un appel de plus sur le quota.
+
 ## Tests
 
 ```

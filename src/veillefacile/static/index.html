@@ -79,7 +79,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const lc = s => s.toLowerCase();
-const state = { site: "", sel: null, tab: "summary", textStart: 0, editing: false, sites: [] };
+const state = { site: "", sel: null, tab: "summary", textStart: 0, editing: false, showFr: false, sites: [] };
 const SLICE = 5000;
 const store = { get: () => { try { return localStorage.getItem("vf_key") || ""; } catch { return ""; } },
                 set: v => { try { v ? localStorage.setItem("vf_key", v) : localStorage.removeItem("vf_key"); } catch {} } };
@@ -146,7 +146,7 @@ function renderSites() {
 }
 
 async function openSource(id) {
-  state.sel = id; state.textStart = 0; state.editing = false;
+  state.sel = id; state.textStart = 0; state.editing = false; state.showFr = false;  // original (English) by default
   await renderDetail();
   if (innerWidth <= 1000) $("detail").scrollIntoView({ behavior: "smooth" });  // detail sits below the list
   search();
@@ -165,10 +165,12 @@ async function renderDetail() {
   let s;
   try { s = await api("/sources/" + state.sel); } catch (e) { $("detail").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   let body;
+  const fr = state.showFr && !!s.translation, shown = fr ? s.translation : s.summary;
   if (state.tab === "summary") {
+    const trbtn = s.translation ? `<button id="lang">${fr ? "Voir l'original" : "Voir en français"}</button>` : `<button id="translate">Traduire</button>`;
     body = state.editing
-      ? `<textarea id="sumedit" rows="14">${esc(s.summary)}</textarea><div class="row"><button class="primary" id="sumsave">Enregistrer</button><button id="sumcancel">Annuler</button></div>`
-      : `<div class="summary">${md(s.summary)}</div><button id="sumbtn">Modifier le Résumé</button>`;
+      ? `<textarea id="sumedit" rows="14">${esc(shown)}</textarea><div class="row"><button class="primary" id="sumsave">Enregistrer</button><button id="sumcancel">Annuler</button></div>`
+      : `<div class="summary">${md(shown)}</div><div class="row"><button id="sumbtn">${fr ? "Modifier la traduction" : "Modifier le Résumé"}</button>${trbtn}</div>`;
     body += `<h4 class="muted" style="margin:14px 0 2px">MOTS-CLÉS</h4><div id="chips">${chips(s)}</div>
       <div class="row"><input id="newkw" placeholder="Ajouter un Mot-clé"><button id="kwadd">Ajouter</button></div>`;
   } else {
@@ -196,7 +198,17 @@ async function renderDetail() {
   if (state.tab === "summary") {
     if ($("sumbtn")) $("sumbtn").onclick = () => { state.editing = true; renderDetail(); };
     if ($("sumcancel")) $("sumcancel").onclick = () => { state.editing = false; renderDetail(); };
-    if ($("sumsave")) $("sumsave").onclick = () => patch({ summary: $("sumedit").value });
+    if ($("sumsave")) $("sumsave").onclick = () => patch({ [fr ? "translation" : "summary"]: $("sumedit").value });
+    if ($("lang")) $("lang").onclick = () => { state.showFr = !fr; renderDetail(); };
+    if ($("translate")) $("translate").onclick = async e => {
+      const btn = e.target; btn.disabled = true; btn.textContent = "Traduction en cours…"; $("derr").textContent = "";
+      try {
+        await api(`/sources/${s.id}/translation`, { method: "POST" });
+        if (state.sel === s.id) { state.showFr = true; await renderDetail(); }  // another Source may be open by now
+      } catch (err) {
+        if (state.sel === s.id) { $("derr").textContent = err.message; btn.disabled = false; btn.textContent = "Traduire"; }
+      }
+    };
     $("chips").onclick = e => { const b = e.target.closest("button"); if (b) patch(b.dataset.act === "add" ? { add_keywords: [b.dataset.kw] } : { remove_keywords: [b.dataset.kw] }); };
     $("kwadd").onclick = () => { const k = $("newkw").value.trim(); if (k) patch({ add_keywords: [k] }); };
   } else {

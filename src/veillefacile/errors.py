@@ -15,3 +15,11 @@ class QuotaError(Exception):
 
 class CaptureRequired(Exception):
     """No full_text and the site cannot be fetched -> 422."""
+
+
+class NothingToTranslate(Exception):
+    """The summary is empty once its keywords section is removed -> 422."""
+
+
+class SummaryChanged(Exception):
+    """The summary changed while it was being translated -> 409."""

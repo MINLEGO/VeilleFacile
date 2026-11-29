@@ -11,7 +11,7 @@ from .clients import GitHubClient, HuggingFaceClient, OpenRouterClient
 from fastapi.responses import FileResponse, JSONResponse
 
 from .db import migrate
-from .errors import CaptureRequired, QuotaError, UpstreamError
+from .errors import CaptureRequired, NothingToTranslate, QuotaError, SummaryChanged, UpstreamError
 from .ingestion import IngestionService
 from .mcp_server import build_mcp, mount_mcp
 from .reembed import check_models, fetch_models
@@ -63,7 +63,7 @@ def create_app(settings: Settings | None = None, *, llm=None, github=None, hf=No
     app.state.repo = SourceRepository(settings.database_url)
     app.state.ingestion = IngestionService(
         app.state.repo, app.state.llm, {"github.com": app.state.github, "huggingface.co": app.state.hf},
-        settings.embedding_model)
+        settings.embedding_model, settings.auto_translate)
 
     mcp = build_mcp(app)  # read by `lifespan` at startup
 
@@ -79,6 +79,14 @@ def create_app(settings: Settings | None = None, *, llm=None, github=None, hf=No
     @app.exception_handler(CaptureRequired)
     async def _capture(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.exception_handler(NothingToTranslate)
+    async def _nothing(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.exception_handler(SummaryChanged)
+    async def _changed(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
 
     api = APIRouter(prefix="/api")
 

@@ -15,6 +15,9 @@ _Code_: `origin_site`
 **Résumé**: un texte court qui couvre les enjeux et l'intérêt principal d'une Source, assez précis pour décider si elle mérite d'être rouverte.
 _Code_: `summary`
 
+**Traduction**: la version française du Résumé d'une Source, faite à la demande pour la lecture et conservée avec la Source. Elle ne reprend pas la section de mots-clés du Résumé. Le titre et le Texte intégral ne sont pas traduits. Elle peut être corrigée à la main ; elle disparaît, corrections comprises, quand le Résumé change.
+_Code_: `translation`
+
 **Mots-clés**: des termes attachés à une Source, surtout des noms propres (outils, modèles, auteurs), qui la rendent trouvable même quand la recherche par le sens échoue. Ils peuvent être générés ou ajoutés à la main.
 _Code_: `keywords` (générés : `generated_keywords`, manuels : `manual_keywords`)
 
