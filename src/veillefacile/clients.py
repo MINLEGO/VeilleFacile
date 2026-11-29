@@ -12,7 +12,7 @@ from .errors import QuotaError, UpstreamError
 
 log = logging.getLogger("veillefacile.llm")
 
-TIMEOUT = 90
+TIMEOUT = 180
 MAX_CHARS = 100_000  # shortcut: hard truncation of the full text sent to the LLM
 EMBED_BATCH = 32
 OPENROUTER = "https://openrouter.ai/api/v1"
