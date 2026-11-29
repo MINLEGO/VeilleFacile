@@ -12,10 +12,16 @@ router = APIRouter(prefix="/sources")
 
 
 def source_out(row: dict) -> dict:
-    """Public JSON of a Source: no full_text (see /text), no embedding; adds effective `keywords`."""
-    out = {k: v for k, v in row.items() if k != "full_text"}
+    """Public JSON of a Source: no full_text (see /text), no embedding, no translation (see source_detail);
+    adds effective `keywords`."""
+    out = {k: v for k, v in row.items() if k not in ("full_text", "translation")}
     out["keywords"] = effective(keywords_of(row))
     return out
+
+
+def source_detail(row: dict) -> dict:
+    """One Source over REST: also its translation. Lists and MCP tools use source_out, to stay light."""
+    return source_out(row) | {"translation": row["translation"]}
 
 
 class SourceIn(BaseModel):
@@ -55,7 +61,15 @@ def get_source(source_id: int, request: Request):
     row = request.app.state.repo.get(source_id)
     if row is None:
         raise HTTPException(404, "Source not found")
-    return source_out(row)
+    return source_detail(row)
+
+
+@router.post("/{source_id}/translation")
+async def translate_source(source_id: int, request: Request):
+    row = await request.app.state.ingestion.translate(source_id)
+    if row is None:
+        raise HTTPException(404, "Source not found")
+    return source_detail(row)
 
 
 class SourcePatch(BaseModel):
@@ -64,6 +78,7 @@ class SourcePatch(BaseModel):
     keywords: list[str] | None = None
     add_keywords: list[str] = []
     remove_keywords: list[str] = []
+    translation: str | None = None
 
 
 @router.patch("/{source_id}")

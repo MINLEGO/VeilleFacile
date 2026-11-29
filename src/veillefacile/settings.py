@@ -20,6 +20,7 @@ class Settings:
     mcp_disabled_tools: str = "update_source,delete_source"
     embedding_model: str = "nvidia/nemotron-3.5-embed-8b:free"
     summary_model: str = DEFAULT_SUMMARY_MODEL
+    auto_translate: bool = False  # background translation after an add or a summary change
     migrations_dir: str = str(Path(__file__).parent / "migrations")
     skip_migrations: bool = False  # tests only
     skip_model_check: bool = False  # tests only: no OpenRouter model list lookup at startup
@@ -44,4 +45,5 @@ class Settings:
             mcp_disabled_tools=e.get("MCP_DISABLED_TOOLS") or d.mcp_disabled_tools,
             embedding_model=e.get("EMBEDDING_MODEL") or d.embedding_model,
             summary_model=e.get("SUMMARY_MODEL") or d.summary_model,
+            auto_translate=e.get("AUTO_TRANSLATE", "").strip().lower() == "true",
         )

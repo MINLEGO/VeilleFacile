@@ -1,14 +1,23 @@
 """Ingestion service: orchestrates canonicalisation, fetch seam, LLM, keywords, embedding and persistence.
 All external calls happen before the single write, so a failure leaves nothing behind (all-or-nothing)."""
 import asyncio
+import logging
+import re
 from datetime import datetime
 from typing import Literal
 
 from . import keywords as kw
 from .clients import LLMClient, SourceFetcher
-from .errors import CaptureRequired
+from .errors import CaptureRequired, NothingToTranslate, SummaryChanged
 from .repository import SourceRepository
 from .urls import canonicalize
+
+log = logging.getLogger("veillefacile.ingestion")
+
+
+def translatable(summary: str) -> str:
+    """The summary without its `## Keywords` section (mostly proper nouns, already shown as keywords)."""
+    return re.sub(r"^##[ \t]*Keywords[ \t\r]*$.*?(?=^#{1,6}\s|\Z)", "", summary, flags=re.M | re.S | re.I).strip()
 
 
 def index_text(title: str, summary: str, keywords: list[str]) -> str:
@@ -22,9 +31,42 @@ def keywords_of(row: dict) -> kw.Keywords:
 
 class IngestionService:
     def __init__(self, repo: SourceRepository, llm: LLMClient, fetchers: dict[str, SourceFetcher],
-                 embedding_model: str):
+                 embedding_model: str, auto_translate: bool = False):
         """fetchers: origin site -> fetcher, e.g. {"github.com": ..., "huggingface.co": ...} (#18)."""
         self.repo, self.llm, self.fetchers, self.embedding_model = repo, llm, fetchers, embedding_model
+        self.auto_translate = auto_translate
+        self._tasks: set[asyncio.Task] = set()  # the event loop only keeps weak references to tasks
+
+    async def translate(self, source_id: int) -> dict | None:
+        """-> the row with its translation, generating it if missing; None if the Source is absent.
+        Raises NothingToTranslate, SummaryChanged, UpstreamError, QuotaError."""
+        row = await asyncio.to_thread(self.repo.get, source_id)
+        if row is None or row["translation"] is not None:
+            return row
+        text = translatable(row["summary"])
+        if not text:
+            raise NothingToTranslate("Le Résumé n'a rien à traduire.")
+        translation = await self.llm.translate(text)
+        stored = await asyncio.to_thread(self.repo.set_translation, source_id, row["summary"], translation)
+        if stored:
+            return stored
+        current = await asyncio.to_thread(self.repo.get, source_id)
+        if current is not None and current["translation"] is None:
+            raise SummaryChanged("Le Résumé a changé pendant la traduction, réessayez.")
+        return current
+
+    def _schedule_translation(self, row: dict) -> None:
+        # shortcut: in-process task, no queue or retry; a restart loses it (the "Traduire" button recovers)
+        if self.auto_translate and row["translation"] is None:
+            task = asyncio.create_task(self._auto_translate(row["id"]))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _auto_translate(self, source_id: int) -> None:
+        try:
+            await self.translate(source_id)
+        except Exception:  # never surfaces to the caller: the Source is already saved
+            log.warning("automatic translation of source %s failed", source_id, exc_info=True)
 
     async def embed_index(self, title: str, summary: str, k: kw.Keywords) -> tuple[str, list[float]]:
         """-> (index text, embedding). Reuse after any change of title/summary/keywords (PATCH, #20)."""
@@ -65,13 +107,16 @@ class IngestionService:
         row = {"url": url, "canonical_url": canonical, "origin_site": site, "title": title, "summary": summary,
                "generated_keywords": k.generated, "manual_keywords": k.manual, "rejected_keywords": k.rejected,
                "full_text": full_text, "ingest_mode": mode, "published_at": published_at}
-        return await asyncio.to_thread(self.repo.upsert, row, text, embedding, self.embedding_model)
+        stored, created = await asyncio.to_thread(self.repo.upsert, row, text, embedding, self.embedding_model)
+        self._schedule_translation(stored)
+        return stored, created
 
     async def edit(self, source_id: int, *, title: str | None = None, summary: str | None = None,
                    keywords: list[str] | None = None, add_keywords: list[str] = (),
-                   remove_keywords: list[str] = ()) -> dict | None:
+                   remove_keywords: list[str] = (), translation: str | None = None) -> dict | None:
         """Manual correction (PATCH, no summary LLM call): applies keywords replace, then add, then remove;
-        re-embeds and re-indexes only if title, summary or effective keywords changed. -> updated row, None if absent."""
+        re-embeds and re-indexes only if title, summary or effective keywords changed. `translation` is a manual
+        correction (blank erases it). -> updated row, None if absent."""
         row = await asyncio.to_thread(self.repo.get, source_id)
         if row is None:
             return None
@@ -87,7 +132,12 @@ class IngestionService:
             k = kw.remove(k, word)
         fields = {"title": title, "summary": summary, "generated_keywords": k.generated,
                   "manual_keywords": k.manual, "rejected_keywords": k.rejected}
+        if translation is not None:
+            fields["translation"] = translation.strip() or None
         text = embedding = None
         if (title, summary, kw.effective(k)) != (row["title"], row["summary"], kw.effective(old)):
             text, embedding = await self.embed_index(title, summary, k)
-        return await asyncio.to_thread(self.repo.update, source_id, fields, text, embedding, self.embedding_model)
+        updated = await asyncio.to_thread(self.repo.update, source_id, fields, text, embedding, self.embedding_model)
+        if updated and summary != row["summary"]:
+            self._schedule_translation(updated)
+        return updated

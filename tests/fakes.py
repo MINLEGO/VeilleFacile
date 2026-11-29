@@ -21,6 +21,17 @@ class FakeLLM:
         self.summarize_calls = 0
         self.embedded: list[str] = []  # every text sent to embed
         self.keywords = ["fake"]  # what summarize "generates"
+        self.translate_fail: Exception | None = None  # translation-only outage
+        self.translated: list[str] = []  # every text sent to translate
+        self.on_translate = None  # called mid-translation, to simulate a concurrent edit
+
+    async def translate(self, summary: str) -> str:
+        self.translated.append(summary)
+        if error := self.translate_fail or self.fail:
+            raise error
+        if self.on_translate:
+            self.on_translate()
+        return f"FR {summary}"
 
     async def summarize(self, text: str, *, title: str = "", url: str = "", site: str = "") -> tuple[str, list[str]]:
         """Returns (summary markdown, generated keywords)."""
